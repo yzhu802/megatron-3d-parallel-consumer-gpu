@@ -1,0 +1,117 @@
+apiVersion: kubeflow.org/v1
+kind: PyTorchJob 
+metadata:
+  name: qwen3-training-exp1
+spec:
+  runPolicy:
+    cleanPodPolicy: Running 
+  pytorchReplicaSpecs:
+    Master:
+      replicas: 1 
+      template:
+        spec:
+          affinity:
+            nodeAffinity: 
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                - matchExpressions:
+                  - key: cloud.ebtech.com/gpu 
+                    operator: In
+                    values:
+                    - RTX_4090D
+          containers:
+          - image: crpi-xbmj3k1lc5y2t46c.cn-beijing.personal.cr.aliyuncs.com/lilb/windy11:v1
+            name: pytorch 
+            command: ["/bin/bash", "-c"] 
+            args:
+              - |
+                set -e
+                
+                export MEGATRON_PATCH_PATH="/data/LLM-DC/Pai-Megatron-Patch"
+                export CONVERTOR_DIR="/data/LLM-DC/Pai-Megatron-Patch/toolkits/distributed_checkpoints_convertor"
+                export PYTHONPATH="${MEGATRON_PATCH_PATH}:${MEGATRON_PATCH_PATH}/backends/megatron/Megatron-LM-250624:${CONVERTOR_DIR}/impl:${PYTHONPATH}"
+                
+                echo "--- PYTHONPATH verification ---"
+                echo "${PYTHONPATH}"
+                echo "-----------------------------"
+
+                /data/bash_scripts/pp1_tp4_dp2.sh 1 32 128 true 1 true
+                
+            volumeMounts:
+              - mountPath: /dev/shm
+                name: dshm
+              - mountPath: /data 
+                name: file-storage
+              - name: public-volume
+                mountPath: /public
+            resources:
+              limits:
+                nvidia.com/gpu: 4
+              requests:
+                nvidia.com/gpu: 4
+          volumes:
+            - name: dshm
+              emptyDir:
+                medium: Memory
+            - name: file-storage 
+              persistentVolumeClaim: 
+                claimName: qwen3
+            - name: public-volume
+              hostPath:
+                path: /public
+                type: Directory 
+            
+    Worker:
+      replicas: 1 
+      template:
+        spec:
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                - matchExpressions:
+                  - key: cloud.ebtech.com/gpu 
+                    operator: In
+                    values:
+                    - RTX_4090D
+          containers:
+          - image: crpi-xbmj3k1lc5y2t46c.cn-beijing.personal.cr.aliyuncs.com/lilb/windy11:v1
+            name: pytorch
+            command: ["/bin/bash", "-c"]
+            args:
+              - |
+                set -e
+                
+                export MEGATRON_PATCH_PATH="/data/LLM-DC/Pai-Megatron-Patch"
+                export CONVERTOR_DIR="/data/LLM-DC/Pai-Megatron-Patch/toolkits/distributed_checkpoints_convertor"
+                export PYTHONPATH="${MEGATRON_PATCH_PATH}:${MEGATRON_PATCH_PATH}/backends/megatron/Megatron-LM-250624:${CONVERTOR_DIR}/impl:${PYTHONPATH}"
+                
+                echo "--- PYTHONPATH verification ---"
+                echo "${PYTHONPATH}"
+                echo "-----------------------------"
+
+                /data/bash_scripts/pp1_tp4_dp2.sh 1 32 128 true 1 true
+
+            volumeMounts:
+              - name: dshm
+                mountPath: /dev/shm
+              - name: file-storage
+                mountPath: /data
+              - name: public-volume
+                mountPath: /public 
+            resources:
+              limits:
+                nvidia.com/gpu: 4
+              requests:
+                nvidia.com/gpu: 4  
+          volumes:
+            - name: dshm
+              emptyDir:
+                medium: Memory
+            - name: file-storage 
+              persistentVolumeClaim: 
+                claimName: qwen3
+            - name: public-volume
+              hostPath:
+                path: /public
+                type: Directory

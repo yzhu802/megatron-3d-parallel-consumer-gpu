@@ -1,0 +1,72 @@
+diff --git a/megatron/training/training.py b/megatron/training/training.py
+index d32aca014..f1c3f4839 100644
+--- a/megatron/training/training.py
++++ b/megatron/training/training.py
+@@ -13,6 +13,8 @@ import sys
+ from typing import List, Optional
+ 
+ import torch.distributed
++
++from megatron.training.exp_on_4090_utils import memory_probe, MemoryAnalyzer
+ from .log_handler import CustomHandler
+ 
+ # Make default logging level INFO, but filter out all log messages not from MCore.
+@@ -730,6 +732,8 @@ def pretrain(
+         store=store,
+     )
+ 
++    memory_probe("Point A: After Megatron framework initialization")
++
+     args = get_args()
+     timers = get_timers()
+ 
+@@ -1219,8 +1223,10 @@ def setup_model_and_optimizer(
+     timers = get_timers()
+     one_logger = get_one_logger()
+ 
++    memory_probe("Point B: Before model setup")
+     model = get_model(model_provider_func, model_type)
+     unwrapped_model = unwrap_model(model)
++    memory_probe("Point C: After model setup")
+ 
+     kwargs = {}
+     for f in dataclasses.fields(OptimizerConfig):
+@@ -1236,7 +1242,9 @@ def setup_model_and_optimizer(
+         lr_mult,
+         use_gloo_process_groups=args.enable_gloo_process_groups,
+     )
++    memory_probe("Point D: After optimizer setup")
+     opt_param_scheduler = get_optimizer_param_scheduler(optimizer)
++    memory_probe("Point E: After optimizer_param_scheduler setup")
+ 
+     if args.moe_use_upcycling:
+         torch.distributed.barrier()
+@@ -1345,6 +1353,7 @@ def setup_model_and_optimizer(
+         torch.distributed.barrier()
+         exit()
+ 
++    memory_probe("Point F: Just before setup_model_and_optimizer return")
+     return model, optimizer, opt_param_scheduler
+ 
+ 
+@@ -2216,6 +2225,10 @@ def train(
+         torch.distributed.barrier()
+         print_rank_0(f">>> Weight hashes match after {iteration} iterations...")
+ 
++    # --- Memory analysis hooks (4090 experiment) ---
++    memory_analyzer = MemoryAnalyzer(args, get_num_microbatches())
++    memory_analyzer.register_hooks(model)
++
+     # Run training iterations till done.
+     while iteration < args.train_iters:
+         if args.profile and torch.distributed.get_rank() in args.profile_ranks:
+@@ -2421,6 +2434,9 @@ def train(
+         if should_exit:
+             break
+ 
++    # --- Cleanup memory analysis hooks and writer threads ---
++    memory_analyzer.cleanup()
++
+     one_logger_utils.track_e2e_metrics()
+ 
+     # Flush TensorBoard, WandB writers and one-logger.

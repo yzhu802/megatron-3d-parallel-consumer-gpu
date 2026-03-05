@@ -1,0 +1,301 @@
+diff --git a/./Pai-Megatron-Patch/examples/qwen3/pretrain_qwen.py b/./qwen3/pretrain_qwen.py
+index ee938ac..ee0e316 100644
+--- a/./Pai-Megatron-Patch/examples/qwen3/pretrain_qwen.py
++++ b/./qwen3/pretrain_qwen.py
+@@ -133,6 +133,11 @@ def model_provider(pre_process=True, post_process=True) -> Union[GPTModel]:
+     return model
+ 
+ if __name__ == "__main__":
++
++    # 开启确定性算法，确保结果可复现
++    torch.backends.cudnn.benchmark = False
++    torch.backends.cudnn.deterministic = True
++
+     from megatron_patch.template.helper import forward_step
+     train_valid_test_datasets_provider.is_distributed = True
+ 
+diff --git a/./Pai-Megatron-Patch/examples/qwen3/run_mcore_qwen3.sh b/./qwen3/run_mcore_qwen3.sh
+index 2fcda01..4c7d41f 100644
+--- a/./Pai-Megatron-Patch/examples/qwen3/run_mcore_qwen3.sh
++++ b/./qwen3/run_mcore_qwen3.sh
+@@ -3,7 +3,11 @@ set -e
+ ENV=$1
+ CURRENT_DIR="$( cd "$( dirname "$0" )" && pwd )"
+ MEGATRON_PATCH_PATH=$( dirname $( dirname ${CURRENT_DIR}))
+-export PYTHONPATH=${MEGATRON_PATCH_PATH}:${MEGATRON_PATCH_PATH}/backends/megatron/Megatron-LM-250624:$PYTHONPATH
++PARENT_DIR=$( dirname ${MEGATRON_PATCH_PATH})
++EXPERIMENT_DIR=${PARENT_DIR}/run_experiment
++WANDB_DIR=${EXPERIMENT_DIR}/train_logs/wandb_result
++
++export PYTHONPATH="${MEGATRON_PATCH_PATH}:${MEGATRON_PATCH_PATH}/backends/megatron/Megatron-LM-250624:$PYTHONPATH"
+ export CUDA_DEVICE_MAX_CONNECTIONS=1
+ export TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD=true # for PyTorch >= 2.6
+ 
+@@ -16,10 +20,19 @@ if [ $ENV = dsw ]; then
+ elif [ $ENV = dlc ]; then
+     NNODES=${WORLD_SIZE}
+     NODE_RANK=${RANK}
+-    GPUS_PER_NODE=${KUBERNETES_CONTAINER_RESOURCE_GPU}
++    # 【核心修改】
++    # 如果 KUBERNETES_CONTAINER_RESOURCE_GPU 环境变量不存在，
++    # 就改用 nvidia-smi 命令来动态查询当前容器可用的 GPU 数量。
++    if [ -z "$KUBERNETES_CONTAINER_RESOURCE_GPU" ]; then
++        echo "KUBERNETES_CONTAINER_RESOURCE_GPU not set, querying GPU count with nvidia-smi."
++        GPUS_PER_NODE=$(nvidia-smi -L | wc -l)
++    else
++        GPUS_PER_NODE=${KUBERNETES_CONTAINER_RESOURCE_GPU}
++    fi
+ fi
+-
+-
++# 确认一下我们获取到的值
++echo "Detected GPUS_PER_NODE = ${GPUS_PER_NODE}"
++# torchrun会自动传入分布式参数
+ DISTRIBUTED_ARGS="--nproc_per_node $GPUS_PER_NODE --nnodes $NNODES --node_rank $NODE_RANK --master_addr $MASTER_ADDR --master_port $MASTER_PORT"
+ 
+ ### BASE CONFIG ###
+@@ -61,6 +74,10 @@ WARMUP_TOKENS=${26}
+ OUTPUT_BASEPATH=${27}
+ ### OTHERS ###
+ 
++echo ${TRAIN_TOKENS} 
++echo ${GLOBAL_BATCH_SIZE} 
++echo ${SEQ_LEN}
++
+ 
+ if [ $FL = true ]; then
+     export NVTE_FLASH_ATTN=1 NVTE_FUSED_ATTN=0
+@@ -81,7 +98,7 @@ if [ $MODEL_SIZE = 0.6B ]; then
+     INTERMEDIATE_SIZE=3072
+     NUM_KEY_VALUE_HEADS=8
+     MAX_POSITION_EMBEDDINGS=40960
+-    VOCAB_SIZE=151936
++    EXTRA_VOCAB_SIZE=293
+     ROPE_THETA=1000000
+     RMS_NORM_EPS=1e-6
+     gqa_options=" \
+@@ -97,7 +114,7 @@ elif [ $MODEL_SIZE = 1.7B ]; then
+     INTERMEDIATE_SIZE=6144
+     NUM_KEY_VALUE_HEADS=8
+     MAX_POSITION_EMBEDDINGS=40960
+-    VOCAB_SIZE=151936
++    EXTRA_VOCAB_SIZE=293
+     ROPE_THETA=1000000
+     RMS_NORM_EPS=1e-6
+     gqa_options=" \
+@@ -113,7 +130,7 @@ elif [ $MODEL_SIZE = 4B ]; then
+     INTERMEDIATE_SIZE=9728
+     NUM_KEY_VALUE_HEADS=8
+     MAX_POSITION_EMBEDDINGS=40960
+-    VOCAB_SIZE=151936
++    EXTRA_VOCAB_SIZE=293
+     ROPE_THETA=1000000
+     RMS_NORM_EPS=1e-6
+     gqa_options=" \
+@@ -129,7 +146,7 @@ elif [ $MODEL_SIZE = 8B ]; then
+     INTERMEDIATE_SIZE=12288
+     NUM_KEY_VALUE_HEADS=8
+     MAX_POSITION_EMBEDDINGS=40960
+-    VOCAB_SIZE=151936
++    EXTRA_VOCAB_SIZE=293
+     ROPE_THETA=1000000
+     RMS_NORM_EPS=1e-6
+     gqa_options=" \
+@@ -147,7 +164,7 @@ elif [ $MODEL_SIZE = 14B ]; then
+     INTERMEDIATE_SIZE=17408
+     NUM_KEY_VALUE_HEADS=8
+     MAX_POSITION_EMBEDDINGS=40960
+-    VOCAB_SIZE=151936
++    EXTRA_VOCAB_SIZE=293
+     ROPE_THETA=1000000
+     RMS_NORM_EPS=1e-6
+     gqa_options=" \
+@@ -166,7 +183,7 @@ elif [ $MODEL_SIZE = 32B ]; then
+     INTERMEDIATE_SIZE=25600
+     NUM_KEY_VALUE_HEADS=8
+     MAX_POSITION_EMBEDDINGS=40960
+-    VOCAB_SIZE=151936
++    EXTRA_VOCAB_SIZE=293
+     ROPE_THETA=1000000
+     RMS_NORM_EPS=1e-6
+     gqa_options=" \
+@@ -185,7 +202,7 @@ elif [ $MODEL_SIZE = A3B ]; then
+     INTERMEDIATE_SIZE=6144
+     MOE_INTERMEDIATE_SIZE=768
+     MAX_POSITION_EMBEDDINGS=40960
+-    VOCAB_SIZE=151936
++    EXTRA_VOCAB_SIZE=293
+     NUM_KEY_VALUE_HEADS=4
+     ROPE_THETA=1000000
+     NUM_EXPERTS=128
+@@ -219,7 +236,7 @@ elif [ $MODEL_SIZE = A22B ]; then
+     INTERMEDIATE_SIZE=12288
+     MOE_INTERMEDIATE_SIZE=1536
+     MAX_POSITION_EMBEDDINGS=40960
+-    VOCAB_SIZE=151936
++    EXTRA_VOCAB_SIZE=293
+     NUM_KEY_VALUE_HEADS=4
+     ROPE_THETA=1000000
+     NUM_EXPERTS=128
+@@ -237,7 +254,8 @@ elif [ $MODEL_SIZE = A22B ]; then
+         --moe-ffn-hidden-size ${MOE_INTERMEDIATE_SIZE} \
+         --moe-router-load-balancing-type aux_loss \
+         --moe-aux-loss-coeff 0.001 \
+-        --moe-layer-freq '([1]*94)' 
++        --moe-layer-freq '([1]*94)' \
++        --moe-router-pre-softmax
+         "
+ 
+     tie_option=" \
+@@ -313,6 +331,7 @@ elif [ $AC = offload ]; then
+     fi
+ fi
+ 
++
+ if [ $PR = fp16 ]; then
+     pr_options=" \
+ 		    --fp16 \
+@@ -328,6 +347,8 @@ elif [ $PR = fp8 ]; then
+         --fp8-recipe blockwise"
+ fi
+ 
++
++
+ if [ $OPTIMIZER_OFFLOAD != false ] && [ $DO = false ]; then
+     echo "Offload optimizer is valid only if \$DO=true"
+     DO=true
+@@ -374,6 +395,7 @@ if [ $PRETRAIN_CHECKPOINT_PATH != none ]; then
+             --load $PRETRAIN_CHECKPOINT_PATH"
+ fi
+ 
++
+ if [ $OPTIMIZER_OFFLOAD != false ]; then
+     offload_option=" \
+         --optimizer-cpu-offload \
+@@ -381,6 +403,7 @@ if [ $OPTIMIZER_OFFLOAD != false ]; then
+         --optimizer-offload-fraction ${OPTIMIZER_OFFLOAD}"
+ fi
+ 
++
+ if [ $SFT = true ]; then
+     TRAIN_ITERS=${25}
+     LR_WARMUP_ITERS=${26}
+@@ -394,7 +417,7 @@ else
+     TRAIN_ITERS=$(( ${TRAIN_TOKENS} / ${GLOBAL_BATCH_SIZE} / ${SEQ_LEN} ))
+     LR_WARMUP_ITERS=$(( ${WARMUP_TOKENS}  / ${GLOBAL_BATCH_SIZE} / ${SEQ_LEN} ))
+     LR_DECAY_ITERS=$(( ${TRAIN_TOKENS} /  ${GLOBAL_BATCH_SIZE} / ${SEQ_LEN} ))
+-    PREFIX="pretrain-mcore-qwen3-moe-megatron-${MODEL_SIZE}-lr-${LR}-minlr-${MIN_LR}-bs-${BATCH_SIZE}-gbs-${GLOBAL_BATCH_SIZE}-seqlen-${SEQ_LEN}"
++    PREFIX="bs-${BATCH_SIZE}-gbs-${GLOBAL_BATCH_SIZE}-seqlen-${SEQ_LEN}"
+     sft_options=" \
+         --train-mode pretrain"
+ fi
+@@ -422,7 +445,7 @@ else
+ fi
+ 
+ ##### Prepare logdirs #######
+-NAME="${PREFIX}-pr-${PR}-tp-${TP}-pp-${PP}-cp-${CP}-ac-${AC}-do-${DO}-sp-${SP}-ti-${TRAIN_ITERS}-wi-${LR_WARMUP_ITERS}"
++NAME="${PREFIX}-tp-${TP}-pp-${PP}-sp-${SP}-mpvp-${MP_VP}"
+ mkdir -p "${OUTPUT_BASEPATH}/tensorboard/"
+ mkdir -p "${OUTPUT_BASEPATH}/checkpoint/"
+ mkdir -p "${OUTPUT_BASEPATH}/log/"
+@@ -435,8 +458,18 @@ mkdir -p ${SAVED_PRETRAIN_CHECKPOINT_PATH}
+ find -L ${PRETRAIN_CHECKPOINT_PATH} -maxdepth 1 -type f -name "*.json" -print0 | xargs -0 cp -t ${SAVED_PRETRAIN_CHECKPOINT_PATH}
+ find -L ${PRETRAIN_CHECKPOINT_PATH} -maxdepth 1 -type f -name "merges.txt" -print0 | xargs -0 cp -t ${SAVED_PRETRAIN_CHECKPOINT_PATH}
+ 
++DP=${WORLD_SIZE}/${TP}/${PP}
++wandb_project="Qwen3-Exp"
++wandb_name="batch_size_${BATCH_SIZE}-global_batch_size_${GLOBAL_BATCH_SIZE}-seq_len_${SEQ_LEN}-tp_${TP}-pp_${PP}-dp_${DP}-sp_${SP}-cp_${CP}"
++
+ megatron_options="  \
+         --save ${SAVED_PRETRAIN_CHECKPOINT_PATH} \
++        --init-method-std 0.008 \
++        --attention-dropout 0.0 \
++        --hidden-dropout 0.0 \
++        --train-iters ${TRAIN_ITERS} \
++        --micro-batch-size ${BATCH_SIZE} \
++        --global-batch-size ${GLOBAL_BATCH_SIZE} \
+         --lr ${LR} \
+         --min-lr ${MIN_LR} \
+         --lr-decay-style cosine \
+@@ -444,14 +477,6 @@ megatron_options="  \
+         --adam-beta1 0.9 \
+         --adam-beta2 0.95 \
+         --clip-grad 1.0 \
+-        --init-method-std 0.008 \
+-        --attention-dropout 0.0 \
+-        --hidden-dropout 0.0 \
+-        --lr-decay-iters ${LR_DECAY_ITERS} \
+-        --lr-warmup-iters ${LR_WARMUP_ITERS} \
+-        --train-iters ${TRAIN_ITERS} \
+-        --micro-batch-size ${BATCH_SIZE} \
+-        --global-batch-size ${GLOBAL_BATCH_SIZE} \
+         --num-layers ${NUM_LAYERS} \
+         --hidden-size ${HIDDEN_SIZE} \
+         --num-attention-heads ${NUM_ATTENTION_HEADS} \
+@@ -461,6 +486,9 @@ megatron_options="  \
+         --max-padding-length ${PAD_LEN} \
+         --log-interval 1 \
+         --log-throughput \
++        --log-memory-to-tensorboard \
++        --timing-log-level 1 \
++        --timing-log-option minmax \
+         --eval-interval 10000 \
+         --eval-iters 10 \
+         --save-interval ${SAVE_INTERVAL} \
+@@ -468,13 +496,16 @@ megatron_options="  \
+         --tensorboard-dir ${TENSORBOARD_DIR} \
+         --log-timers-to-tensorboard \
+         --log-validation-ppl-to-tensorboard \
++        --wandb-project ${wandb_project} \
++        --wandb-exp-name ${wandb_name} \
++        --wandb-save-dir ${WANDB_DIR} \
+         --tensor-model-parallel-size ${TP} \
+         --pipeline-model-parallel-size ${PP} \
+         --context-parallel-size ${CP} \
+         --no-load-optim \
+         --no-load-rng \
+         --num-workers 32 \
+-        --padded-vocab-size ${VOCAB_SIZE} \
++        --extra-vocab-size ${EXTRA_VOCAB_SIZE} \
+         --patch-tokenizer-type Qwen3Tokenizer \
+         --swiglu \
+         --normalization RMSNorm \
+@@ -488,21 +519,29 @@ megatron_options="  \
+         --transformer-impl transformer_engine \
+         --cross-entropy-loss-fusion \
+         --qk-layernorm \
+-        --kv-channels 128 
++        --kv-channels 128 \
++        --recompute-granularity selective \
++        --recompute-modules moe
+ 
+         "
+ 
+-#        --add-qkv-bias \ # no qkv bias
+-#        --no-rope-fusion \
+-#        --no-bias-swiglu-fusion \
+-#       --decoder-first-pipeline-num-layers 10
+-#         --te-rng-tracker \         --external-cuda-graph \        --cuda-graph-scope attn
++     
+ 
+-
+-run_cmd="torchrun $DISTRIBUTED_ARGS pretrain_qwen.py
++run_cmd="torchrun $DISTRIBUTED_ARGS ${CURRENT_DIR}/pretrain_qwen.py
+  ${megatron_options} ${dataset_options} ${pr_options} ${load_option} ${activation_checkpoint_options} \
+- ${do_option} ${sp_option} ${moe_options} ${offload_option} ${sft_options} ${vp_option} ${packing_options} ${uneven_split_option} ${attn_backend_option} ${tie_option} ${gqa_options}"
++ ${do_option} ${sp_option} ${moe_options} ${offload_option} ${sft_options} ${vp_option} ${packing_options} ${uneven_split_option} ${attn_backend_option} ${tie_option} ${gqa_options} "
++
+ 
+ echo ${run_cmd}
+ eval ${run_cmd}
++
++# "--te-rng-tracker"     
++# "--external-cuda-graph"
++# "--cuda-graph-scope" "attn"
++
++# --profile \
++# --use-pytorch-profiler \
++# --profile-step-start 10 \
++# --profile-step-end 12
++
+ set +x
